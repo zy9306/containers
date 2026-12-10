@@ -12,7 +12,8 @@ GitHub Container Registry（GHCR）。
 | `ghcr.io/zy9306/containers/python:3.14-age-uv-builder` | `linux/amd64`, `linux/arm64` | `runtime` 基础镜像 + `uv` + `age-keygen` |
 | `ghcr.io/zy9306/containers/sing-box:1.13.21`           | `linux/amd64`, `linux/arm64` | `debian:13-slim` + `sing-box 1.13.21`    |
 
-同时同步推送至阿里云容器镜像服务（杭州公网，与 GHCR 同 tag 与双架构）：
+同时同步推送至阿里云容器镜像服务（杭州公网，与 GHCR 同 tag 与双架构；
+`image.yml` 中设置 `mirror: false` 的镜像如 `sing-box` 仅推 GHCR）：
 `registry.cn-hangzhou.aliyuncs.com/zy9306/<镜像名>:<tag>`
 （如 `registry.cn-hangzhou.aliyuncs.com/zy9306/python:3.14-age-runtime`）。
 

@@ -1,5 +1,6 @@
 image: sing-box
 description: sing-box binary on Debian 13 slim
+mirror: false
 
 platforms:
   - linux/amd64

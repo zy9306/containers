@@ -187,6 +187,13 @@ def _build_static_targets(
     return built
 
 
+def _manifest_mirror_enabled(data: dict[str, Any], source: str) -> bool:
+    mirror = data.get("mirror", True)
+    if not isinstance(mirror, bool):
+        _fail(f"{source}: 'mirror' must be a boolean")
+    return mirror
+
+
 def _scan_images() -> list[dict[str, Any]]:
     if not IMAGES_ROOT.is_dir():
         return []
@@ -215,6 +222,7 @@ def _scan_images() -> list[dict[str, Any]]:
                 "name": name,
                 "cache_scope": name.replace("/", "-"),
                 "targets": ",".join(t_name for t_name, _, _ in static_targets),
+                "mirror": "true" if _manifest_mirror_enabled(data, str(manifest_path)) else "false",
                 "_data": data,
                 "_static": static_targets,
             }
@@ -229,6 +237,7 @@ def _public_entry(item: dict[str, Any], targets: list[str] | None = None) -> dic
         "name": item["name"],
         "cache_scope": item["cache_scope"],
         "targets": ",".join(targets) if targets is not None else item["targets"],
+        "mirror": item["mirror"],
     }
 
 
@@ -267,6 +276,11 @@ def _diff_manifest_targets(item: dict[str, Any], base_rev: str | None) -> list[s
             check_dockerfile=False,
         )
     except SystemExit:
+        return new_names
+
+    if _manifest_mirror_enabled(old_data, f"{base_rev}:{item['file']}") != _manifest_mirror_enabled(
+        item["_data"], item["file"]
+    ):
         return new_names
 
     old_by_name = {t_name: spec for t_name, spec, _ in old_static}
@@ -710,11 +724,16 @@ def cmd_render(args: argparse.Namespace) -> int:
     tag_suffix = args.tag_suffix.strip()
     source_url = args.source_url.strip()
     cache_scope = image.replace("/", "-")
-    extra_refs = [
-        f"{p.strip().rstrip('/').lower()}/{image.replace('/', '-')}"
-        for p in args.extra_prefix
-        if p.strip().rstrip("/")
-    ]
+    mirror_enabled = _manifest_mirror_enabled(data, str(manifest_path))
+    extra_refs = (
+        [
+            f"{p.strip().rstrip('/').lower()}/{image.replace('/', '-')}"
+            for p in args.extra_prefix
+            if p.strip().rstrip("/")
+        ]
+        if mirror_enabled
+        else []
+    )
 
     static_targets = _build_static_targets(
         data,

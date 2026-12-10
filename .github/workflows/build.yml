@@ -185,7 +185,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Log in to Aliyun ACR
-        if: ${{ steps.bake.outputs.has_targets == 'true' && steps.bake.outputs.push == 'true' && vars.ACR_REGISTRY != '' && vars.ACR_NAMESPACE != '' }}
+        if: ${{ steps.bake.outputs.has_targets == 'true' && steps.bake.outputs.push == 'true' && matrix.mirror == 'true' && vars.ACR_REGISTRY != '' && vars.ACR_NAMESPACE != '' }}
         uses: docker/login-action@v4
         with:
           registry: ${{ vars.ACR_REGISTRY }}
