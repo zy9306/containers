@@ -1,0 +1,22 @@
+image: python
+description: Python base images with age and uv
+
+platforms:
+  - linux/amd64
+  - linux/arm64
+
+args:
+  PYTHON_VERSION: "3.14"
+
+targets:
+  - name: runtime
+    dockerfile: Dockerfile
+    target: runtime
+    tags:
+      - "3.14-age-runtime"
+
+  - name: builder
+    dockerfile: Dockerfile
+    target: builder
+    tags:
+      - "3.14-age-uv-builder"

@@ -1,0 +1,187 @@
+name: Build Container Images
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - images/**
+      - scripts/bake.py
+      - .github/workflows/build.yml
+  pull_request:
+    branches:
+      - master
+    paths:
+      - images/**
+      - scripts/bake.py
+      - .github/workflows/build.yml
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      image:
+        description: Image directory under images/ (e.g. python); empty builds all
+        type: string
+        required: false
+        default: ""
+      dry_run:
+        description: Build without pushing to GHCR
+        type: boolean
+        required: false
+        default: false
+      force:
+        description: Force rebuild even if inputs and base images are unchanged
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.find.outputs.matrix }}
+      has_images: ${{ steps.find.outputs.has_images }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Ensure PyYAML
+        run: python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
+
+      - name: Discover target images
+        id: find
+        shell: bash
+        env:
+          INPUT_IMAGE: ${{ inputs.image }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME}" == "schedule" ]]; then
+            matrix="$(python3 scripts/bake.py discover --all)"
+          elif [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            if [[ -n "${INPUT_IMAGE}" ]]; then
+              matrix="$(python3 scripts/bake.py discover --image "${INPUT_IMAGE}")"
+            else
+              matrix="$(python3 scripts/bake.py discover --all)"
+            fi
+          elif [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
+            matrix="$(python3 scripts/bake.py discover --git-diff "${PR_BASE}" "${PR_HEAD}")"
+          else
+            matrix="$(python3 scripts/bake.py discover --git-diff "${PUSH_BEFORE}" "${GITHUB_SHA}")"
+          fi
+
+          if [[ "${matrix}" == "[]" ]]; then
+            has_images="false"
+          else
+            has_images="true"
+          fi
+          echo "matrix=${matrix}" >> "${GITHUB_OUTPUT}"
+          echo "has_images=${has_images}" >> "${GITHUB_OUTPUT}"
+
+  build:
+    needs: discover
+    if: ${{ needs.discover.outputs.has_images == 'true' }}
+    name: Build ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.discover.outputs.matrix) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Ensure PyYAML
+        run: python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
+
+      - name: Render Bake config
+        id: bake
+        shell: bash
+        env:
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_FORCE: ${{ inputs.force }}
+          MATRIX_FILE: ${{ matrix.file }}
+          MATRIX_TARGETS: ${{ matrix.targets }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          push="false"
+          if [[ "${GITHUB_REF}" == "refs/heads/master" ]]; then
+            if [[ "${GITHUB_EVENT_NAME}" == "push" || "${GITHUB_EVENT_NAME}" == "schedule" ]]; then
+              push="true"
+            elif [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && "${INPUT_DRY_RUN}" != "true" ]]; then
+              push="true"
+            fi
+          fi
+
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          repo="${GITHUB_REPOSITORY#*/}"
+          repo="${repo,,}"
+          tag_suffix="$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
+          created="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          source_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+          bake_file="${RUNNER_TEMP}/bake.json"
+
+          render_flags=(--fingerprint --gha-cache-from)
+          if [[ -n "${MATRIX_TARGETS}" ]]; then
+            render_flags+=(--targets "${MATRIX_TARGETS}")
+          fi
+          if [[ "${push}" == "true" ]]; then
+            render_flags+=(--gha-cache-to)
+            if [[ "${INPUT_FORCE}" != "true" ]]; then
+              render_flags+=(--skip-unchanged)
+            fi
+          fi
+
+          python3 scripts/bake.py render "${MATRIX_FILE}" \
+            -o "${bake_file}" \
+            --owner "${owner}" \
+            --repo "${repo}" \
+            --tag-suffix "${tag_suffix}" \
+            --source-url "${source_url}" \
+            --revision "${GITHUB_SHA}" \
+            --created "${created}" \
+            "${render_flags[@]}"
+
+          has_targets="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("true" if d["group"]["default"]["targets"] else "false")' "${bake_file}")"
+
+          echo "push=${push}" >> "${GITHUB_OUTPUT}"
+          echo "bake_file=${bake_file}" >> "${GITHUB_OUTPUT}"
+          echo "has_targets=${has_targets}" >> "${GITHUB_OUTPUT}"
+
+      - name: Set up QEMU
+        if: ${{ steps.bake.outputs.has_targets == 'true' }}
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        if: ${{ steps.bake.outputs.has_targets == 'true' }}
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        if: ${{ steps.bake.outputs.has_targets == 'true' && steps.bake.outputs.push == 'true' }}
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build with Docker Bake
+        if: ${{ steps.bake.outputs.has_targets == 'true' }}
+        uses: docker/bake-action@v7
+        with:
+          source: .
+          files: ${{ steps.bake.outputs.bake_file }}
+          push: ${{ steps.bake.outputs.push == 'true' }}
+          provenance: false
