@@ -1,0 +1,15 @@
+image: sing-box
+description: sing-box binary on Debian 13 slim
+
+platforms:
+  - linux/amd64
+  - linux/arm64
+
+args:
+  SING_BOX_VERSION: "1.13.21"
+
+targets:
+  - name: sing-box
+    dockerfile: Dockerfile
+    tags:
+      - "1.13.21"

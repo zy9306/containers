@@ -9,6 +9,7 @@ GitHub Container Registry（GHCR）。
 | ------------------------------------------------------ | ---------------------------- | ---------------------------------------- |
 | `ghcr.io/zy9306/containers/python:3.14-age-runtime`    | `linux/amd64`, `linux/arm64` | `python:3.14-slim-trixie` + `age`        |
 | `ghcr.io/zy9306/containers/python:3.14-age-uv-builder` | `linux/amd64`, `linux/arm64` | `runtime` 基础镜像 + `uv` + `age-keygen` |
+| `ghcr.io/zy9306/containers/sing-box:1.13.21`           | `linux/amd64`, `linux/arm64` | `debian:13-slim` + `sing-box 1.13.21`    |
 
 ## 标签约定
 
