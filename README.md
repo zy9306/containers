@@ -7,6 +7,7 @@ GitHub Container Registry（GHCR）。
 
 | 镜像地址                                               | 支持平台                     | 包含内容                                 |
 | ------------------------------------------------------ | ---------------------------- | ---------------------------------------- |
+| `ghcr.io/zy9306/containers/caddy:2.11.4-alidns`        | `linux/amd64`, `linux/arm64` | `caddy:2.11.4` + `alidns v1.0.29`        |
 | `ghcr.io/zy9306/containers/python:3.14-age-runtime`    | `linux/amd64`, `linux/arm64` | `python:3.14-slim-trixie` + `age`        |
 | `ghcr.io/zy9306/containers/python:3.14-age-uv-builder` | `linux/amd64`, `linux/arm64` | `runtime` 基础镜像 + `uv` + `age-keygen` |
 | `ghcr.io/zy9306/containers/sing-box:1.13.21`           | `linux/amd64`, `linux/arm64` | `debian:13-slim` + `sing-box 1.13.21`    |

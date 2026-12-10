@@ -1,0 +1,16 @@
+image: caddy
+description: Caddy with alidns DNS-01 plugin
+
+platforms:
+  - linux/amd64
+  - linux/arm64
+
+args:
+  CADDY_VERSION: "2.11.4"
+  ALIDNS_VERSION: "v1.0.29"
+
+targets:
+  - name: alidns
+    dockerfile: Dockerfile
+    tags:
+      - "2.11.4-alidns"
