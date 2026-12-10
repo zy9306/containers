@@ -513,8 +513,14 @@ def _fetch_registry_token(auth_header: str, registry: str) -> str:
 
     headers: dict[str, str] = {}
     ghcr_token = os.environ.get("GHCR_TOKEN", "")
+    acr_registry = os.environ.get("ACR_REGISTRY", "").strip().lower()
+    acr_user = os.environ.get("ACR_USERNAME", "")
+    acr_pass = os.environ.get("ACR_PASSWORD", "")
     if registry == "ghcr.io" and ghcr_token:
         creds = base64.b64encode(f"x:{ghcr_token}".encode("utf-8")).decode("ascii")
+        headers["Authorization"] = f"Basic {creds}"
+    elif acr_registry and registry == acr_registry and acr_user and acr_pass:
+        creds = base64.b64encode(f"{acr_user}:{acr_pass}".encode("utf-8")).decode("ascii")
         headers["Authorization"] = f"Basic {creds}"
 
     req = urllib.request.Request(token_url, headers=headers)
@@ -704,6 +710,11 @@ def cmd_render(args: argparse.Namespace) -> int:
     tag_suffix = args.tag_suffix.strip()
     source_url = args.source_url.strip()
     cache_scope = image.replace("/", "-")
+    extra_refs = [
+        f"{p.strip().rstrip('/').lower()}/{image.replace('/', '-')}"
+        for p in args.extra_prefix
+        if p.strip().rstrip("/")
+    ]
 
     static_targets = _build_static_targets(
         data,
@@ -749,7 +760,9 @@ def cmd_render(args: argparse.Namespace) -> int:
                 _warn(f"{name}: {exc}; keeping target in build")
 
         if args.skip_unchanged and fingerprint is not None:
-            floating_tags = static_spec["tags"]
+            floating_tags = list(static_spec["tags"])
+            for extra_ref in extra_refs:
+                floating_tags.extend(f"{extra_ref}:{tag}" for tag in raw_tags)
             all_unchanged = True
             reason = ""
             for f_tag in floating_tags:
@@ -775,12 +788,13 @@ def cmd_render(args: argparse.Namespace) -> int:
         if fingerprint is not None:
             labels[FINGERPRINT_LABEL] = fingerprint
 
-        image_ref = f"{registry}/{owner}/{repo}/{image}"
+        image_refs = [f"{registry}/{owner}/{repo}/{image}", *extra_refs]
         tags: list[str] = []
-        for tag in raw_tags:
-            tags.append(f"{image_ref}:{tag}")
-            if tag_suffix:
-                tags.append(f"{image_ref}:{tag}-{tag_suffix}")
+        for ref in image_refs:
+            for tag in raw_tags:
+                tags.append(f"{ref}:{tag}")
+                if tag_suffix:
+                    tags.append(f"{ref}:{tag}-{tag_suffix}")
 
         spec: dict[str, Any] = {
             "context": static_spec["context"],
@@ -840,6 +854,12 @@ def build_parser() -> argparse.ArgumentParser:
     render_p.add_argument("--created", default=os.environ.get("CREATED", ""))
     render_p.add_argument("--gha-cache-from", action="store_true")
     render_p.add_argument("--gha-cache-to", action="store_true")
+    render_p.add_argument(
+        "--extra-prefix",
+        action="append",
+        default=[],
+        help="Additional <registry>/<namespace> prefix to push the same image tags",
+    )
     render_p.add_argument("--fingerprint", action="store_true", help="Compute and attach build fingerprint")
     render_p.add_argument(
         "--skip-unchanged",

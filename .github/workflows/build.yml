@@ -115,6 +115,10 @@ jobs:
           MATRIX_FILE: ${{ matrix.file }}
           MATRIX_TARGETS: ${{ matrix.targets }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACR_REGISTRY: ${{ vars.ACR_REGISTRY }}
+          ACR_NAMESPACE: ${{ vars.ACR_NAMESPACE }}
+          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
         run: |
           set -euo pipefail
           push="false"
@@ -135,6 +139,9 @@ jobs:
           bake_file="${RUNNER_TEMP}/bake.json"
 
           render_flags=(--fingerprint --gha-cache-from)
+          if [[ -n "${ACR_REGISTRY}" && -n "${ACR_NAMESPACE}" ]]; then
+            render_flags+=(--extra-prefix "${ACR_REGISTRY}/${ACR_NAMESPACE}")
+          fi
           if [[ -n "${MATRIX_TARGETS}" ]]; then
             render_flags+=(--targets "${MATRIX_TARGETS}")
           fi
@@ -177,6 +184,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Log in to Aliyun ACR
+        if: ${{ steps.bake.outputs.has_targets == 'true' && steps.bake.outputs.push == 'true' && vars.ACR_REGISTRY != '' && vars.ACR_NAMESPACE != '' }}
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ vars.ACR_REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+
       - name: Build with Docker Bake
         if: ${{ steps.bake.outputs.has_targets == 'true' }}
         uses: docker/bake-action@v7
@@ -185,3 +200,4 @@ jobs:
           files: ${{ steps.bake.outputs.bake_file }}
           push: ${{ steps.bake.outputs.push == 'true' }}
           provenance: false
+          sbom: false
