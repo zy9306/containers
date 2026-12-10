@@ -1,0 +1,163 @@
+name: Mirror Upstream Images
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - mirrors.yml
+      - scripts/mirror.py
+      - scripts/bake.py
+      - .github/workflows/mirror.yml
+  pull_request:
+    branches:
+      - master
+    paths:
+      - mirrors.yml
+      - scripts/mirror.py
+      - scripts/bake.py
+      - .github/workflows/mirror.yml
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Ad-hoc source image (e.g. postgres:17-alpine); empty syncs mirrors.yml
+        type: string
+        required: false
+        default: ""
+      target:
+        description: Optional target <repo>:<tag> for ad-hoc source
+        type: string
+        required: false
+        default: ""
+      platforms:
+        description: Optional comma-separated platforms (default linux/amd64,linux/arm64)
+        type: string
+        required: false
+        default: ""
+      force:
+        description: Force re-copy even if destination digest matches
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: mirror-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.find.outputs.matrix }}
+      has_images: ${{ steps.find.outputs.has_images }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Ensure PyYAML
+        run: python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
+
+      - name: Discover mirror targets
+        id: find
+        shell: bash
+        env:
+          INPUT_SOURCE: ${{ inputs.source }}
+          INPUT_TARGET: ${{ inputs.target }}
+          INPUT_PLATFORMS: ${{ inputs.platforms }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            if [[ -n "${INPUT_SOURCE}" ]]; then
+              cmd=(python3 scripts/mirror.py discover --source "${INPUT_SOURCE}")
+              if [[ -n "${INPUT_TARGET}" ]]; then
+                cmd+=(--target "${INPUT_TARGET}")
+              fi
+              if [[ -n "${INPUT_PLATFORMS}" ]]; then
+                cmd+=(--platforms "${INPUT_PLATFORMS}")
+              fi
+              matrix="$("${cmd[@]}")"
+            else
+              matrix="$(python3 scripts/mirror.py discover --all)"
+            fi
+          elif [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
+            matrix="$(python3 scripts/mirror.py discover --git-diff "${PR_BASE}" "${PR_HEAD}")"
+          else
+            matrix="$(python3 scripts/mirror.py discover --git-diff "${PUSH_BEFORE}" "${GITHUB_SHA}")"
+          fi
+
+          if [[ "${matrix}" == "[]" ]]; then
+            has_images="false"
+          else
+            has_images="true"
+          fi
+          echo "matrix=${matrix}" >> "${GITHUB_OUTPUT}"
+          echo "has_images=${has_images}" >> "${GITHUB_OUTPUT}"
+
+  mirror:
+    needs: discover
+    if: ${{ needs.discover.outputs.has_images == 'true' }}
+    name: Mirror ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.discover.outputs.matrix) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Ensure PyYAML
+        run: python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
+
+      - name: Install regctl
+        if: ${{ github.event_name != 'pull_request' }}
+        run: |
+          set -euo pipefail
+          curl -fsSL \
+            "https://github.com/regclient/regclient/releases/download/v0.12.0/regctl-linux-amd64" \
+            -o /tmp/regctl
+          echo "5d29de7d03b04b50e03d7504bf57430d0d0cb434ffa126989b09960f1b0180e4  /tmp/regctl" | sha256sum -c -
+          sudo install -m 0755 /tmp/regctl /usr/local/bin/regctl
+          regctl version
+
+      - name: Log in to Aliyun ACR
+        if: ${{ github.event_name != 'pull_request' }}
+        env:
+          ACR_REGISTRY: ${{ vars.ACR_REGISTRY }}
+          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
+        run: |
+          set -euo pipefail
+          printf '%s' "${ACR_PASSWORD}" | regctl registry login "${ACR_REGISTRY}" -u "${ACR_USERNAME}" --pass-stdin
+
+      - name: Sync image
+        env:
+          ACR_REGISTRY: ${{ vars.ACR_REGISTRY }}
+          ACR_NAMESPACE: ${{ vars.ACR_NAMESPACE }}
+          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
+          MATRIX_SOURCE: ${{ matrix.source }}
+          MATRIX_TARGET: ${{ matrix.target }}
+          MATRIX_PLATFORMS: ${{ matrix.platforms }}
+          INPUT_FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          flags=()
+          if [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
+            flags+=(--dry-run)
+          elif [[ "${INPUT_FORCE}" == "true" ]]; then
+            flags+=(--force)
+          fi
+          python3 scripts/mirror.py sync \
+            --source "${MATRIX_SOURCE}" \
+            --target "${MATRIX_TARGET}" \
+            --platforms "${MATRIX_PLATFORMS}" \
+            "${flags[@]}"

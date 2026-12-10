@@ -64,3 +64,15 @@ make build IMAGE=python
   Dockerfile、上下文文件、配置与上游基础镜像 digest）；推送或每周定时重建时，若线
   上浮动标签指纹完全一致会自动跳过。如需强制重编，可在 `workflow_dispatch` 中勾
   选 `force`。
+
+## 同步第三方镜像
+
+除自建基础镜像外，仓库支持通过 `mirrors.yml` 或手动触发 `Mirror Upstream Images`
+工作流，将第三方多架构镜像（自动剔除阿里云 ACR 不兼容的 `unknown/unknown` 清单）
+直接同步到阿里云 ACR（`registry.cn-hangzhou.aliyuncs.com/zy9306/<repo>:<tag>`）：
+
+- **清单同步**：在根目录 [mirrors.yml](mirrors.yml) 中追加镜像（如 `mysql:8.4`、
+  `redis:7.2`），推送到 `master` 后仅增量同步新增或变更的条目。
+- **临时同步**：在 GitHub Actions 的 `Mirror Upstream Images` 页面点击
+  `Run workflow`，填写 `source`（以及可选的 `target` 与 `platforms`）即可单次搬
+  运，无需修改仓库文件。
